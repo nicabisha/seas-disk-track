@@ -1,5 +1,7 @@
 # seas-disk-track
 
+[![CI](https://github.com/nicabisha/seas-disk-track/actions/workflows/ci.yml/badge.svg)](https://github.com/nicabisha/seas-disk-track/actions/workflows/ci.yml)
+
 Disk usage snapshot tracker with a minimal Qt GUI. Periodically records how
 big every folder is, then answers **"what grew since last time?"** with exact
 numbers instead of modified-date guesswork.
