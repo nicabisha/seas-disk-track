@@ -19,8 +19,25 @@ Part of the Seas tools family (audio / image / video / disk).
 
 ## Install
 
+### Download and run
+
+No installer, no Python, no admin rights.
+
+1. Download **`SeasDiskTrack-0.1.0-win64.zip`** from the
+   [latest release](https://github.com/nicabisha/seas-disk-track/releases/latest).
+2. Extract it anywhere, e.g. `D:\Tools\SeasDiskTrack`.
+3. Run **`SeasDiskTrack.exe`**.
+
+Keep the folder together - the `.exe` needs the `_internal` folder beside it.
+
+### From source
+
+Requires Python **3.11+**.
+
 ```powershell
-pip install -e .
+git clone https://github.com/nicabisha/seas-disk-track.git
+cd seas-disk-track
+python -m pip install -e ".[dev]"
 ```
 
 ## Usage
