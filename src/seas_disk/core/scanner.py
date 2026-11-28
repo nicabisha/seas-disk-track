@@ -37,11 +37,22 @@ def _depth(path: str) -> int:
 
 
 def _is_reparse_dir(entry: os.DirEntry) -> bool:
-    """Symlinks and NTFS junctions; never followed, like the PowerShell walker."""
+    """Symlinks and NTFS junctions; never followed, like the PowerShell walker.
+
+    ``DirEntry.is_junction()`` exists from Python 3.12; on 3.11 the reparse
+    tag is read from the non-following stat instead (0 means "not a reparse
+    point"). When classification is impossible, do not follow - safer to
+    under-count a junction target than to loop or double-count.
+    """
     if entry.is_symlink():
         return True
+    if hasattr(entry, "is_junction"):
+        try:
+            return bool(entry.is_junction())
+        except OSError:
+            return True
     try:
-        return bool(entry.is_junction())  # DirEntry.is_junction(): Python 3.12+
+        return entry.stat(follow_symlinks=False).st_reparse_tag != 0
     except (AttributeError, OSError):
         return False
 

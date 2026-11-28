@@ -53,13 +53,19 @@ def test_drive_info_present(tree):
 
 
 def test_depth_limit(tmp_path):
-    tracked = tmp_path / "a" / "b"
+    # Depth relative to the actual root, so the test is runner-agnostic:
+    # %TEMP% on Windows is ~8 levels deep, /tmp on Ubuntu ~4.
+    base_depth = str(tmp_path).count("/") + str(tmp_path).count("\\")
+    depth_limit = 10
+    tracked = tmp_path / "a" / "b"              # base_depth + 2 <= limit
+    untracked = tmp_path / "a" / "b" / "c" / "d" / "e" / "f" / "g"  # + 7 > limit
+    assert base_depth + 2 <= depth_limit < base_depth + 7
+
     tracked.mkdir(parents=True)
-    untracked = tracked / "c" / "d" / "e"
     untracked.mkdir(parents=True)
     (untracked / "leaf.txt").write_text("hello")
 
-    snap = scan_roots([str(tmp_path)], depth_limit=10)
+    snap = scan_roots([str(tmp_path)], depth_limit=depth_limit)
     paths = {f.path for f in snap.folders}
     assert str(tracked) in paths
     assert str(untracked) not in paths
