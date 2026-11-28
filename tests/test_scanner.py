@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
@@ -75,6 +76,8 @@ def test_depth_limit(tmp_path):
 
 
 def test_junction_not_followed(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("NTFS junctions only exist on Windows")
     target = tmp_path / "real"
     target.mkdir()
     (target / "f.txt").write_bytes(b"x" * 1000)
@@ -89,6 +92,22 @@ def test_junction_not_followed(tmp_path):
     snap = scan_roots([str(tmp_path)], depth_limit=TEST_DEPTH)
     root = next(f for f in snap.folders if f.path == str(tmp_path))
     assert root.bytes == 1000  # counted once; the junction is not traversed
+    assert str(link) not in {f.path for f in snap.folders}
+
+
+def test_symlink_not_followed(tmp_path):
+    target = tmp_path / "real"
+    target.mkdir()
+    (target / "f.txt").write_bytes(b"x" * 1000)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("cannot create symlinks in this environment")
+
+    snap = scan_roots([str(tmp_path)], depth_limit=TEST_DEPTH)
+    root = next(f for f in snap.folders if f.path == str(tmp_path))
+    assert root.bytes == 1000  # symlinked dir never traversed
     assert str(link) not in {f.path for f in snap.folders}
 
 
