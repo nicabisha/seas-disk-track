@@ -1,6 +1,6 @@
 # seas-disk-track
 
-[![CI](https://github.com/nicabisha/seas-disk-track/actions/workflows/ci.yml/badge.svg)](https://github.com/nicabisha/seas-disk-track/actions/workflows/ci.yml)
+[![CI](https://github.com/seas-tools/seas-disk-track/actions/workflows/ci.yml/badge.svg)](https://github.com/seas-tools/seas-disk-track/actions/workflows/ci.yml)
 
 Disk usage snapshot tracker with a minimal Qt GUI. Periodically records how
 big every folder is, then answers **"what grew since last time?"** with exact
@@ -24,7 +24,7 @@ Part of the Seas tools family (audio / image / video / disk).
 No installer, no Python, no admin rights.
 
 1. Download **`SeasDiskTrack-0.1.0-win64.zip`** from the
-   [latest release](https://github.com/nicabisha/seas-disk-track/releases/latest).
+   [latest release](https://github.com/seas-tools/seas-disk-track/releases/latest).
 2. Extract it anywhere, e.g. `D:\Tools\SeasDiskTrack`.
 3. Run **`SeasDiskTrack.exe`**.
 
@@ -35,7 +35,7 @@ Keep the folder together - the `.exe` needs the `_internal` folder beside it.
 Requires Python **3.11+**.
 
 ```powershell
-git clone https://github.com/nicabisha/seas-disk-track.git
+git clone https://github.com/seas-tools/seas-disk-track.git
 cd seas-disk-track
 python -m pip install -e ".[dev]"
 ```

@@ -30,4 +30,4 @@ links it dynamically, so the LGPL's relinking provisions are satisfied.
 Full texts for the permissively licensed components are included in the
 release's `_internal/` folder alongside each package's metadata. If any text is
 missing from your copy, request it via
-https://github.com/nicabisha/seas-disk-track/issues and it will be provided.
+https://github.com/seas-tools/seas-disk-track/issues and it will be provided.

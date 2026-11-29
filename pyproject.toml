@@ -43,9 +43,9 @@ build = ["pyinstaller>=6.0"]
 dev = ["pytest>=8"]
 
 [project.urls]
-Homepage = "https://github.com/nicabisha/seas-disk-track"
-Source = "https://github.com/nicabisha/seas-disk-track"
-Issues = "https://github.com/nicabisha/seas-disk-track/issues"
+Homepage = "https://github.com/seas-tools/seas-disk-track"
+Source = "https://github.com/seas-tools/seas-disk-track"
+Issues = "https://github.com/seas-tools/seas-disk-track/issues"
 
 [project.scripts]
 seas-disk = "seas_disk.cli:main"
