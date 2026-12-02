@@ -2,8 +2,8 @@
 
 Same architecture as the other Seas tools: long work runs on a :class:`QThread`
 and talks to the UI exclusively through Qt signals, so no widget is ever
-touched off the main thread. The window is deliberately minimal - two actions
-(snapshot, diff), a busy indicator while scanning, and one results table.
+touched off the main thread. Results are shown as an expandable change tree -
+only changed branches, with per-folder own-content attribution.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -24,8 +25,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -33,7 +34,7 @@ from PySide6.QtWidgets import (
 from seas_disk import __version__
 from seas_disk.core import diff as diff_engine
 from seas_disk.core import store
-from seas_disk.core.diff import DiffResult
+from seas_disk.core.diff import DiffResult, TreeNode
 from seas_disk.core.scanner import DEFAULT_DEPTH_LIMIT, DEFAULT_ROOTS, Snapshot, scan_roots
 
 APP_TITLE = f"Seas Disk Track {__version__}"
@@ -44,6 +45,7 @@ _SHRINK = QColor("#1b6b35")  # green: freeing space
 _INFO = QColor("#5a6b7d")    # muted: informational rows
 
 _GiB = 2**30
+_WOBBLE_SUFFIXES = ("\\temp", "\\$recycle.bin", "\\recycle.bin")
 
 
 class SnapshotWorker(QThread):
@@ -71,10 +73,16 @@ class SnapshotWorker(QThread):
 
 
 class DiffWorker(QThread):
-    """Compares the two newest snapshots, off the UI thread."""
+    """Compares two chosen snapshots (1-based indexes, newest first)."""
 
     finished_ok = Signal(object)  # DiffResult
     failed = Signal(str)
+
+    def __init__(self, older_index: int, newer_index: int,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._older_index = older_index
+        self._newer_index = newer_index
 
     def run(self) -> None:
         try:
@@ -85,15 +93,41 @@ class DiffWorker(QThread):
                     "Take another snapshot first - the weekly scheduled task does this too."
                 )
                 return
-            older = store.load(snaps[1])
-            newer = store.load(snaps[0])
+            for idx in (self._older_index, self._newer_index):
+                if not 1 <= idx <= len(snaps):
+                    self.failed.emit("Snapshot selection is out of range - refresh and try again.")
+                    return
+            older = store.load(snaps[self._older_index - 1])
+            newer = store.load(snaps[self._newer_index - 1])
+            if older.timestamp == newer.timestamp:
+                self.failed.emit("Those are the same snapshot - pick two different ones.")
+                return
             self.finished_ok.emit(diff_engine.diff_snapshots(older, newer))
         except Exception as exc:
             self.failed.emit(str(exc))
 
 
+def _stamp_label(path: Path) -> str:
+    """'snap-20261129-163350.json' -> '2026-11-29 16:33'."""
+    digits = "".join(ch for ch in path.stem if ch.isdigit())
+    if len(digits) >= 12:
+        return f"{digits[0:4]}-{digits[4:6]}-{digits[6:8]}  {digits[8:10]}:{digits[10:12]}"
+    return path.stem
+
+
+def _is_wobble(path: str) -> bool:
+    low = path.lower().rstrip("\\/")
+    return any(low.endswith(suffix) for suffix in _WOBBLE_SUFFIXES)
+
+
+def _relative(path: str) -> str:
+    trimmed = path.rstrip("\\/")
+    idx = max(trimmed.rfind("\\"), trimmed.rfind("/"))
+    return trimmed[idx + 1:] if idx > 0 else path
+
+
 class MainWindow(QMainWindow):
-    """One window: snapshot, diff, results table."""
+    """One window: snapshot, pick two points in time, see the change tree."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -108,12 +142,21 @@ class MainWindow(QMainWindow):
         self.roots_edit = QLineEdit(", ".join(DEFAULT_ROOTS))
         self.roots_edit.setToolTip("Comma-separated roots scanned on every snapshot")
         self.snap_button = QPushButton("Snapshot now")
-        self.diff_button = QPushButton("Diff latest")
         controls.addWidget(QLabel("Roots:"))
         controls.addWidget(self.roots_edit, stretch=1)
         controls.addWidget(self.snap_button)
-        controls.addWidget(self.diff_button)
         layout.addLayout(controls)
+
+        compare = QHBoxLayout()
+        self.from_box = QComboBox()
+        self.to_box = QComboBox()
+        self.diff_button = QPushButton("Diff")
+        compare.addWidget(QLabel("From:"))
+        compare.addWidget(self.from_box, stretch=1)
+        compare.addWidget(QLabel("To:"))
+        compare.addWidget(self.to_box, stretch=1)
+        compare.addWidget(self.diff_button)
+        layout.addLayout(compare)
 
         self.status = QLabel("Ready.")
         layout.addWidget(self.status)
@@ -128,15 +171,30 @@ class MainWindow(QMainWindow):
         self.free_label.setWordWrap(True)
         layout.addWidget(self.free_label)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Change", "\u0394 GB", "Now GB", "Path"])
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        layout.addWidget(self.table, stretch=1)
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["Folder", "\u0394 GB", "Own GB", "Now GB"])
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        layout.addWidget(self.tree, stretch=1)
 
         self.snap_button.clicked.connect(self._take_snapshot)
         self.diff_button.clicked.connect(self._run_diff)
+        self._refresh_picks()
+
+    # ---- snapshot pickers --------------------------------------------------
+    def _refresh_picks(self) -> None:
+        snaps = store.list_snapshots()
+        self.from_box.clear()
+        self.to_box.clear()
+        for i, path in enumerate(snaps, start=1):
+            label = f"{i}.  {_stamp_label(path)}"
+            self.from_box.addItem(label, i)
+            self.to_box.addItem(label, i)
+        if self.to_box.count() >= 1:
+            self.to_box.setCurrentIndex(0)  # newest
+        if self.from_box.count() >= 2:
+            self.from_box.setCurrentIndex(1)  # second newest
 
     # ---- actions -----------------------------------------------------------
     def _take_snapshot(self) -> None:
@@ -156,15 +214,19 @@ class MainWindow(QMainWindow):
     def _run_diff(self) -> None:
         if self._worker is not None:
             return
-        if len(store.list_snapshots()) < 2:
+        from_idx, to_idx = self.from_box.currentData(), self.to_box.currentData()
+        if from_idx is None or to_idx is None:
             QMessageBox.information(
                 self, APP_TITLE,
                 "Need at least 2 snapshots.\nTake another snapshot first - "
                 "the weekly scheduled task does this too."
             )
             return
-        self._set_busy(True, "Comparing the two newest snapshots ...")
-        self._worker = DiffWorker(parent=self)
+        if from_idx == to_idx:
+            QMessageBox.information(self, APP_TITLE, "Pick two different snapshots.")
+            return
+        self._set_busy(True, f"Comparing snapshot #{to_idx} against #{from_idx} ...")
+        self._worker = DiffWorker(int(from_idx), int(to_idx), parent=self)
         self._worker.finished_ok.connect(self._on_diff_done)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
@@ -177,10 +239,10 @@ class MainWindow(QMainWindow):
         snapshot: Snapshot = payload["snapshot"]
         path: Path = payload["path"]
         self._set_busy(False)
-        ready = "  -  ready to diff" if len(store.list_snapshots()) >= 2 else ""
+        self._refresh_picks()
         self.status.setText(
             f"Snapshot saved: {path.name}  "
-            f"({len(snapshot.folders):,} folders, {snapshot.files_scanned:,} files){ready}"
+            f"({len(snapshot.folders):,} folders, {snapshot.files_scanned:,} files)"
         )
         self._worker = None
 
@@ -197,25 +259,47 @@ class MainWindow(QMainWindow):
             for change in result.free_space
         ) or "No drive info in these snapshots.")
 
-        rows: list[tuple[str, float | None, float | None, str, QColor]] = []
-        for delta in result.growth:
-            rows.append(("\u25b2 growth", delta.delta_bytes / _GiB,
-                         delta.now_bytes / _GiB, delta.path, _GROWTH))
-        for delta in result.shrinkage:
-            rows.append(("\u25bc shrink", delta.delta_bytes / _GiB,
-                         delta.now_bytes / _GiB, delta.path, _SHRINK))
-        for bf in result.new_big_files:
-            rows.append(("\u2605 new big file", None, bf.gb,
-                         f"{bf.date}  {bf.path}", _INFO))
+        self.tree.clear()
+        for root_node in diff_engine.build_tree(result.older, result.newer):
+            self._add_node(None, root_node, is_root=True)
+        if result.new_big_files:
+            header = QTreeWidgetItem(["\u2605 new large files (>100 MB)", "", "", ""])
+            header.setForeground(0, QBrush(_INFO))
+            self.tree.addTopLevelItem(header)
+            for bf in result.new_big_files:
+                item = QTreeWidgetItem([f"     {bf.date}   {bf.path}", f"{bf.gb:,.2f}", "", f"{bf.gb:,.2f}"])
+                item.setForeground(0, QBrush(_INFO))
+                header.addChild(item)
+            header.setExpanded(True)
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            top.setExpanded(True)
+            for j in range(top.childCount()):
+                top.child(j).setExpanded(True)
 
-        self.table.setRowCount(len(rows))
-        for row, (kind, delta, now, path, color) in enumerate(rows):
-            kind_item = QTableWidgetItem(kind)
-            kind_item.setForeground(QBrush(color))
-            self.table.setItem(row, 0, kind_item)
-            self.table.setItem(row, 1, QTableWidgetItem("" if delta is None else f"{delta:,.2f}"))
-            self.table.setItem(row, 2, QTableWidgetItem("" if now is None else f"{now:,.2f}"))
-            self.table.setItem(row, 3, QTableWidgetItem(path))
+    def _add_node(self, parent_item: QTreeWidgetItem | None,
+                  node: TreeNode, is_root: bool = False) -> None:
+        label = node.path if is_root else _relative(node.path)
+        if _is_wobble(node.path):
+            label += "   (wobbles)"
+        color = _GROWTH if node.delta_bytes > 0 else (_SHRINK if node.delta_bytes < 0 else _INFO)
+        item = QTreeWidgetItem([
+            label,
+            f"{node.delta_bytes / _GiB:+,.2f}",
+            f"{node.own_bytes / _GiB:+,.2f}",
+            f"{node.now_bytes / _GiB:,.2f}",
+        ])
+        item.setForeground(0, QBrush(color))
+        item.setForeground(1, QBrush(color))
+        if is_root:
+            item.setToolTip(0, "'Own' = \u0394 minus children; the drive-root own "
+                               "includes pagefile/hiberfil wobble")
+        if parent_item is None:
+            self.tree.addTopLevelItem(item)
+        else:
+            parent_item.addChild(item)
+        for child in node.children:
+            self._add_node(item, child)
 
     def _on_failed(self, message: str) -> None:
         self._set_busy(False)
@@ -228,6 +312,8 @@ class MainWindow(QMainWindow):
         self.snap_button.setEnabled(not busy)
         self.diff_button.setEnabled(not busy)
         self.roots_edit.setEnabled(not busy)
+        self.from_box.setEnabled(not busy)
+        self.to_box.setEnabled(not busy)
         self.progress.setVisible(busy)
         if busy:
             self.progress.setRange(0, 0)  # busy indicator: scan total unknown

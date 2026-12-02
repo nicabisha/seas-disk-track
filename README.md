@@ -43,25 +43,36 @@ python -m pip install -e ".[dev]"
 ## Usage
 
 ```powershell
-seas-disk-gui          # window: Snapshot now / Diff latest
+seas-disk-gui          # window: Snapshot now / pick From & To / Diff
 seas-disk snap         # scan C:\ and D:\, write a snapshot (~1-6 min)
-seas-disk diff         # compare the two newest snapshots
+seas-disk diff         # newest two snapshots, as a change tree
 seas-disk list         # show stored snapshots
 seas-disk snap -d "D:\Projects"   # scan a custom root
 ```
 
-### Reading the diff
+### Comparing any two snapshots
 
-- **Free space change** is the ground truth for net movement.
-- **Growth entries nest**: if `AppData\Local\npm-cache` grew 2 GB, then
-  `AppData\Local` and `AppData` each show that 2 GB too - read the table
-  top-down, the most specific entry explains the totals above it.
+```powershell
+seas-disk diff --list                       # numbered menu of snapshots
+seas-disk diff --from 1 --to 5              # by index (1 = newest)
+seas-disk diff --from 2026-11-26 --to 1     # by date prefix
+seas-disk diff --flat                       # legacy flat tables
+```
+
+### Reading the change tree
+
+- Only **changed branches** appear; quiet folders are collapsed away.
+- **Δ GB** is the whole subtree's change; **Own GB** subtracts children, so
+  the folder's *own* content change is visible (this kills the nesting
+  confusion: `AppData\Local` shows Δ +2 GB but Own +0.1 GB when npm-cache
+  owns the growth).
+- **Free space change** remains the ground truth for net movement.
+- Drive-root "Own" includes pagefile/hiberfil wobble; folders tagged
+  `(wobbles)` (Temp, recycle bins) drift by nature.
+- A folder missing from the older snapshot shows its full size as Δ - that
+  is brand-new data, not an increase of an old folder.
 - **New large files** lists files that entered the top-50 (>100 MB) since the
-  previous snapshot.
-- A folder that did not exist (or sat beyond the previous snapshot's depth
-  limit) shows its full current size as growth - entries where the delta
-  equals "Now GB" are usually brand-new data rather than an increase in an
-  old folder. Compare against free-space change for ground truth.
+  older snapshot.
 
 ## Snapshot schema
 
